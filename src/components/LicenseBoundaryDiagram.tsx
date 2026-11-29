@@ -1,11 +1,14 @@
 import { AnimatePresence, motion } from "framer-motion";
+import { useState } from "react";
 import { layoutWorkers } from "../calc/k8s";
 import { estateNodeCount, isNonProd, totalDeployments } from "../calc/members";
 import { licensesForNode } from "../calc/perNode";
-import { MAX_MEMBERS, NODE_RAM_CAP_GB, NONPROD_PRICE_FACTOR } from "../calc/rules";
-import { addMember, removeMember, toggleEnv } from "../calc/topology";
-import type { Member, Role, Topology } from "../calc/types";
+import { MAX_CLUSTERS, MAX_MEMBERS, NODE_RAM_CAP_GB, NONPROD_PRICE_FACTOR } from "../calc/rules";
+import { addMember, removeMember, setClusters, setNonProdClusters } from "../calc/topology";
+import type { Environment, Member, Role, Topology } from "../calc/types";
 import { plural } from "../ui/format";
+
+const VISIBLE_SETS_CAP = 4;
 
 const ROLE_LABEL: Record<Role, string> = {
   primary: "Primary",
@@ -18,79 +21,69 @@ const spring = { type: "spring", stiffness: 220, damping: 28 } as const;
 
 type EditProps = { readonly onChange?: (topology: Topology) => void };
 
-type ActionsProps = {
+function RemoveMemberButton({
+  topology,
+  member,
+  index,
+  onChange,
+}: {
   readonly topology: Topology;
   readonly member: Member;
   readonly index: number;
   readonly onChange: (topology: Topology) => void;
-};
-
-/**
- * Tap actions for one member: toggle non-prod, drop.
- * The first member is the anchor: it can switch environment but never moves.
- * Environment only matters per-node (VMs), so Kubernetes pods hide it.
- */
-function Actions({ topology, member, index, onChange }: ActionsProps) {
-  const anchor = topology.kind === "single" || index === 0;
-  const showEnv = topology.hosting === "vm";
-  if (anchor && !showEnv) return null;
+}) {
+  if (topology.kind === "single" || index === 0) return null;
   return (
     <div className="node-actions no-print">
-      {showEnv && (
-        <button
-          type="button"
-          className="mini"
-          aria-pressed={isNonProd(member)}
-          aria-label={`Non-prod, member ${index + 1}`}
-          onClick={() => onChange(toggleEnv(topology, member.id))}
-        >
-          Non-prod
-        </button>
-      )}
-      {!anchor && (
-        <button
-          type="button"
-          className="mini mini-x"
-          aria-label={`Remove ${ROLE_LABEL[member.role]} member ${index + 1}`}
-          onClick={() => onChange(removeMember(topology, member.id))}
-        >
-          x
-        </button>
-      )}
+      <button
+        type="button"
+        className="mini mini-x"
+        aria-label={`Remove ${ROLE_LABEL[member.role]} member ${index + 1}`}
+        onClick={() => onChange(removeMember(topology, member.id))}
+      >
+        x
+      </button>
     </div>
   );
 }
 
-type AddGhostProps = {
+function AddMemberGhost({
+  topology,
+  onChange,
+  label,
+}: {
   readonly topology: Topology;
   readonly onChange: (t: Topology) => void;
   readonly label: string;
-  /** Offer a second, half-price non-prod button. Only meaningful per-node. */
-  readonly nonProd?: boolean;
-};
-
-function AddGhost({ topology, onChange, label, nonProd = false }: AddGhostProps) {
+}) {
   if (topology.kind === "single" || topology.members.length >= MAX_MEMBERS) return null;
   return (
-    <li className={nonProd ? "ghost ghost-split no-print" : "ghost no-print"}>
+    <li className="ghost no-print">
       <button type="button" onClick={() => onChange(addMember(topology, "secondary", "prod"))}>
         <span aria-hidden="true">+</span> {label}
       </button>
-      {nonProd && (
-        <button type="button" onClick={() => onChange(addMember(topology, "secondary", "nonprod"))}>
-          <span aria-hidden="true">+</span> {label} (non-prod, {Math.round(NONPROD_PRICE_FACTOR * 100)}%)
-        </button>
-      )}
     </li>
   );
 }
 
-type VmBoxProps = EditProps & { readonly topology: Topology; readonly member: Member; readonly index: number };
-
-function VmBox({ topology, member, index, onChange }: VmBoxProps) {
+function VmBox({
+  topology,
+  member,
+  index,
+  env,
+  editable,
+  onChange,
+}: {
+  readonly topology: Topology;
+  readonly member: Member;
+  readonly index: number;
+  readonly env: Environment;
+  readonly editable: boolean;
+  readonly onChange?: (topology: Topology) => void;
+}) {
   const licenses = licensesForNode(member.ramGB);
   const capacity = licenses * NODE_RAM_CAP_GB;
-  const nonProd = isNonProd(member);
+  const nonProd = env === "nonprod" || isNonProd(member);
   const tag = nonProd ? `${plural(licenses, "license")} x ${NONPROD_PRICE_FACTOR}` : plural(licenses, "license");
   return (
     <motion.li
@@ -126,26 +119,52 @@ function VmBox({ topology, member, index, onChange }: VmBoxProps) {
       </div>
       <div className="vm-foot">
         <span className="vm-chip">{nonProd ? "mongod · non-prod" : "mongod"}</span>
-        {onChange && <Actions topology={topology} member={member} index={index} onChange={onChange} />}
+        {editable && onChange && <RemoveMemberButton topology={topology} member={member} index={index} onChange={onChange} />}
       </div>
     </motion.li>
   );
 }
 
-function VmDiagram({ topology, onChange }: { readonly topology: Topology } & EditProps) {
+function VmSet({
+  topology,
+  env,
+  editable,
+  onChange,
+}: {
+  readonly topology: Topology;
+  readonly env: Environment;
+  readonly editable: boolean;
+  readonly onChange?: (topology: Topology) => void;
+}) {
   return (
     <ul className="vm-grid">
       <AnimatePresence initial={false}>
         {topology.members.map((member, index) => (
-          <VmBox key={member.id} topology={topology} member={member} index={index} onChange={onChange} />
+          <VmBox
+            key={member.id}
+            topology={topology}
+            member={member}
+            index={index}
+            env={env}
+            editable={editable}
+            onChange={onChange}
+          />
         ))}
       </AnimatePresence>
-      {onChange && <AddGhost topology={topology} onChange={onChange} label="Add node" nonProd />}
+      {editable && onChange && <AddMemberGhost topology={topology} onChange={onChange} label="Add node" />}
     </ul>
   );
 }
 
-function K8sDiagram({ topology, onChange }: { readonly topology: Topology } & EditProps) {
+function K8sSet({
+  topology,
+  editable,
+  onChange,
+}: {
+  readonly topology: Topology;
+  readonly editable: boolean;
+  readonly onChange?: (topology: Topology) => void;
+}) {
   const workers = layoutWorkers(topology);
   const indexOf = (member: Member) => topology.members.findIndex((entry) => entry.id === member.id);
   return (
@@ -182,7 +201,9 @@ function K8sDiagram({ topology, onChange }: { readonly topology: Topology } & Ed
                   </span>
                   <span className="pod-right">
                     <span className="vm-tag">counts</span>
-                    {onChange && <Actions topology={topology} member={pod} index={indexOf(pod)} onChange={onChange} />}
+                    {editable && onChange && (
+                      <RemoveMemberButton topology={topology} member={pod} index={indexOf(pod)} onChange={onChange} />
+                    )}
                   </span>
                 </li>
               ))}
@@ -193,10 +214,22 @@ function K8sDiagram({ topology, onChange }: { readonly topology: Topology } & Ed
           </motion.li>
         );
       })}
-      {onChange && <AddGhost topology={topology} onChange={onChange} label="Add pod" />}
+      {editable && onChange && <AddMemberGhost topology={topology} onChange={onChange} label="Add pod" />}
     </ul>
   );
 }
+
+type EnvGroup = {
+  readonly env: Environment;
+  readonly label: string;
+  readonly count: number;
+};
+
+const envGroups = (topology: Topology): readonly EnvGroup[] =>
+  [
+    { env: "prod" as const, label: "Prod", count: topology.clusters },
+    { env: "nonprod" as const, label: "Non-prod", count: topology.nonProdClusters },
+  ].filter((group) => group.count > 0);
 
 const estateBadge = (topology: Topology): string | null => {
   const total = totalDeployments(topology);
@@ -211,21 +244,151 @@ const estateBadge = (topology: Topology): string | null => {
 type Props = { readonly topology: Topology } & EditProps;
 
 export function LicenseBoundaryDiagram({ topology, onChange }: Props) {
+  const [expanded, setExpanded] = useState<Record<Environment, boolean>>({ prod: false, nonprod: false });
   const badge = estateBadge(topology);
+  const groups = envGroups(topology);
+  const isVm = topology.hosting === "vm";
+  const unitLabel = topology.kind === "single" ? "deployment" : "replica set";
+  const shortUnit = topology.kind === "single" ? "deployment" : "set";
+  const canRemoveAnySet = totalDeployments(topology) > 1;
+
+  const removeSet = (env: Environment) => {
+    if (!onChange) return;
+    onChange(
+      env === "prod"
+        ? setClusters(topology, topology.clusters - 1)
+        : setNonProdClusters(topology, topology.nonProdClusters - 1),
+    );
+  };
+
   return (
     <figure className="diagram" aria-label="License boundary diagram">
       <figcaption className="diagram-head">
         <span>
-          {topology.hosting === "vm"
+          {isVm
             ? "Each dashed VM box is a licensed unit"
             : "Only dashed pod memory limits count, not requests or worker RAM"}
         </span>
         {badge && <span className="chip chip-strong">{badge}</span>}
       </figcaption>
-      {topology.hosting === "vm" ? (
-        <VmDiagram topology={topology} onChange={onChange} />
-      ) : (
-        <K8sDiagram topology={topology} onChange={onChange} />
+
+      <div className="env-groups">
+        {groups.map((group, groupIndex) => {
+          const isExpanded = expanded[group.env];
+          const visibleCount = isExpanded ? group.count : Math.min(group.count, VISIBLE_SETS_CAP);
+          const hiddenCount = group.count - visibleCount;
+          const groupNodes = group.count * topology.members.length;
+          const pricingTag =
+            group.env === "nonprod"
+              ? isVm
+                ? `${Math.round(NONPROD_PRICE_FACTOR * 100)}% per-node`
+                : "full RAM in pool"
+              : null;
+
+          return (
+            <section
+              key={group.env}
+              className={group.env === "nonprod" ? "env-group env-group-nonprod" : "env-group"}
+              aria-label={`${group.label} environment`}
+            >
+              <div className="env-group-head">
+                <div className="env-group-title">
+                  <span className={group.env === "nonprod" ? "env-dot env-dot-nonprod" : "env-dot"} aria-hidden="true" />
+                  <strong>{group.label}</strong>
+                  <span className="env-meta">
+                    {plural(group.count, unitLabel)}, {plural(groupNodes, isVm ? "node" : "pod")}
+                    {pricingTag ? `, ${pricingTag}` : ""}
+                  </span>
+                </div>
+              </div>
+
+              <div className="env-sets">
+                {Array.from({ length: visibleCount }, (_, setIndex) => {
+                  const isFirstEditable = groupIndex === 0 && setIndex === 0;
+                  const showSetLabel = group.count > 1 || groups.length > 1;
+                  return (
+                    <div key={`${group.env}-${setIndex}`} className="env-set">
+                      {showSetLabel && (
+                        <div className="env-set-head">
+                          <span className="env-set-label">
+                            {group.label} #{setIndex + 1}
+                          </span>
+                          {onChange && canRemoveAnySet && (
+                            <button
+                              type="button"
+                              className="mini mini-x no-print"
+                              aria-label={`Remove ${group.label.toLowerCase()} ${shortUnit} ${setIndex + 1}`}
+                              onClick={() => removeSet(group.env)}
+                            >
+                              Remove {shortUnit}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      {isVm ? (
+                        <VmSet topology={topology} env={group.env} editable={isFirstEditable} onChange={onChange} />
+                      ) : (
+                        <K8sSet topology={topology} editable={isFirstEditable} onChange={onChange} />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {hiddenCount > 0 && (
+                <div className="env-overflow">
+                  <span>
+                    + {plural(hiddenCount, `more identical ${group.label.toLowerCase()} ${unitLabel}`)} (
+                    {plural(hiddenCount * topology.members.length, isVm ? "node" : "pod")})
+                  </span>
+                  <button
+                    type="button"
+                    className="mini no-print"
+                    onClick={() => setExpanded((prev) => ({ ...prev, [group.env]: true }))}
+                  >
+                    Show all {group.count}
+                  </button>
+                </div>
+              )}
+
+              {isExpanded && group.count > VISIBLE_SETS_CAP && (
+                <div className="env-overflow no-print">
+                  <span>Showing all {group.count}</span>
+                  <button
+                    type="button"
+                    className="mini"
+                    onClick={() => setExpanded((prev) => ({ ...prev, [group.env]: false }))}
+                  >
+                    Show fewer
+                  </button>
+                </div>
+              )}
+            </section>
+          );
+        })}
+      </div>
+
+      {onChange && (
+        <div className="env-actions no-print">
+          <button
+            type="button"
+            className="env-add-btn"
+            disabled={topology.clusters >= MAX_CLUSTERS}
+            onClick={() => onChange(setClusters(topology, topology.clusters + 1))}
+          >
+            + Add prod {shortUnit}
+          </button>
+          <button
+            type="button"
+            className="env-add-btn env-add-nonprod"
+            disabled={topology.nonProdClusters >= MAX_CLUSTERS}
+            onClick={() => onChange(setNonProdClusters(topology, topology.nonProdClusters + 1))}
+          >
+            {isVm
+              ? `+ Add non-prod ${shortUnit} (${Math.round(NONPROD_PRICE_FACTOR * 100)}%)`
+              : `+ Add non-prod ${shortUnit}`}
+          </button>
+        </div>
       )}
     </figure>
   );

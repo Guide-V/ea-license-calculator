@@ -8,7 +8,7 @@ import { Scoreboard } from "../src/components/Scoreboard";
 import { SideBySide } from "../src/components/SideBySide";
 import { TopologyBuilder } from "../src/components/TopologyBuilder";
 import { DEFAULT_PRICES, MAX_MEMBERS } from "../src/calc/rules";
-import { addMember, setHosting, singleNode, updateMember } from "../src/calc/topology";
+import { addMember, setHosting, singleNode } from "../src/calc/topology";
 import { PRESETS } from "../src/presets";
 
 const preset = (id: string) => {
@@ -42,37 +42,59 @@ describe("render smoke tests", () => {
     expect(html).toContain("Four small replica sets (12 nodes, 192 GB total)");
   });
 
-  it("renders the VM diagram with tap controls, environment count badge, and no arbiter option", () => {
+  it("renders the VM diagram grouped by environment with set-level add buttons and no arbiter option", () => {
     const html = renderToStaticMarkup(<LicenseBoundaryDiagram topology={preset("rs-fleet").topology} onChange={noop} />);
     expect(html).toContain("1 license");
     expect(html).toContain("4 prod replica sets, 12 nodes total");
+    expect(html).toContain("Prod #1");
+    expect(html).toContain("Prod #4");
     expect(html).toContain("Add node");
-    expect(html).toContain("Add node (non-prod, 50%)");
-    expect(html).toContain("Non-prod");
+    expect(html).toContain("+ Add prod set");
+    expect(html).toContain("+ Add non-prod set (50%)");
+    expect(html).not.toContain("Add node (non-prod, 50%)");
     expect(html).not.toContain("Arbiter");
   });
 
-  it("marks non-prod VMs and shows prod and non-prod licenses on the scoreboard", () => {
+  it("renders separate Prod and Non-prod environment sections with half-price non-prod cards", () => {
     const estateTopology = preset("estate-nonprod").topology;
+    const diagram = renderToStaticMarkup(<LicenseBoundaryDiagram topology={estateTopology} onChange={noop} />);
+    expect(diagram).toContain("Prod #1");
+    expect(diagram).toContain("Prod #2");
+    expect(diagram).toContain("Non-prod #1");
+    expect(diagram).toContain("Non-prod #3");
+    expect(diagram).toContain("mongod · non-prod");
+    expect(diagram).toContain("1 license x 0.5");
+
     const score = renderToStaticMarkup(<Scoreboard topology={estateTopology} prices={DEFAULT_PRICES} />);
     expect(score).toContain("6 prod + 9 non-prod");
     expect(score).toContain("$1,050");
-
-    const perMemberNonProd = updateMember(preset("rs-single").topology, 3, { env: "nonprod" });
-    const diagram = renderToStaticMarkup(<LicenseBoundaryDiagram topology={perMemberNonProd} />);
-    expect(diagram).toContain("mongod · non-prod");
-    expect(diagram).toContain("1 license x 0.5");
   });
 
-  it("offers only a plain add button for Kubernetes pods", () => {
+  it("collapses sets past 4 per environment and offers a Show all button", () => {
+    const large = { ...preset("rs-single").topology, clusters: 6, nonProdClusters: 5 };
+    const html = renderToStaticMarkup(<LicenseBoundaryDiagram topology={large} onChange={noop} />);
+    expect(html).toContain("Prod #4");
+    expect(html).not.toContain("Prod #5");
+    expect(html).toContain("+ 2 more identical prod replica sets (6 nodes)");
+    expect(html).toContain("Show all 6");
+    expect(html).toContain("Non-prod #4");
+    expect(html).not.toContain("Non-prod #5");
+    expect(html).toContain("+ 1 more identical non-prod replica set (3 nodes)");
+    expect(html).toContain("Show all 5");
+  });
+
+  it("offers plain add buttons for Kubernetes pods and sets without 50% tags", () => {
     const html = renderToStaticMarkup(<LicenseBoundaryDiagram topology={preset("k8s-3pods").topology} onChange={noop} />);
     expect(html).toContain("Add pod");
-    expect(html).not.toContain("non-prod, 50%");
+    expect(html).toContain("+ Add prod set");
+    expect(html).toContain("+ Add non-prod set");
+    expect(html).not.toContain("(50%)");
   });
 
   it("hides editing controls when the diagram is read-only", () => {
     const html = renderToStaticMarkup(<LicenseBoundaryDiagram topology={preset("rs-single").topology} />);
     expect(html).not.toContain("Add node");
+    expect(html).not.toContain("+ Add prod set");
   });
 
   it("renders the Kubernetes diagram with worker RAM not counted", () => {

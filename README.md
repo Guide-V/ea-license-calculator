@@ -12,8 +12,8 @@ A static site that explains MongoDB Enterprise Advanced (EA) licensing and helps
 - **Visible price ratio controls.** Open-by-default Prices and ratio panel with a live break-even rule of thumb and ratio presets (Typical 6.4x at 40 GB, Mid 4x at 64 GB, Low 2.5x at 102 GB).
 - **Hosting toggle.** Switch between Virtual machines, Kubernetes, and Side by side.
 - **Scoreboard and rationale.** Rolling annual cost, winner, plain-English reason, 256 GB step-boundary alerts, pinned baseline, battle bars, Deal and Pool fill meters (including how many extra deployments fit at $0), and deterministic badges.
-- **Interactive diagram.** Tap Non-prod to switch a VM to half price, `x` to drop a node, or a ghost card to add a prod or non-prod node. Displays a deployment count badge when scaling across clusters.
-  - On VMs, the whole VM is the licensed unit, with a notch per 256 GB license.
+- **Interactive diagram.** Groups deployments visually into Prod and Non-prod sections, showing every set and node (collapsed after 4 sets per environment with a "Show all" toggle). Includes set-level "+ Add prod set" and "+ Add non-prod set" buttons, plus "+ Add node" and drop controls on the first set.
+  - On VMs, Prod cards use dashed chartreuse borders (`1 license`) and Non-prod cards use dotted green borders (`1 license x 0.5`), with a notch per 256 GB license.
   - On Kubernetes, only each data-bearing pod's memory limit counts toward the pool, not memory requests or worker RAM. Uncounted worker RAM appears hatched.
 - **Break-even and cost curve chart.** Click or drag on the chart, or use the slider, to change RAM per node. On VMs, chips show win regions and jump to the nearest break-even. On Kubernetes, the chart hides per-node comparisons and shows RAM pool cost steps only.
 - **Beyond Day-1 cost.** Planning checklist for Kubernetes migration, vertical RAM growth, and multi-cluster growth, plus a list of components that do not need data-bearing licenses.
